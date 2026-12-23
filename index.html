@@ -1,1 +1,253 @@
 
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Education Analytics Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f7fc;color:#17233c;font-family:Segoe UI,Arial,sans-serif}
+header{background:linear-gradient(120deg,#142b55,#315dc5);color:white;padding:30px 6%}
+header small{letter-spacing:2px;text-transform:uppercase;color:#cbdafa}
+header h1{margin:10px 0;font-size:30px}
+header p{margin:0;color:#dce7ff}
+main{max-width:1250px;margin:28px auto;padding:0 20px}
+.toolbar{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:20px}
+input,select{padding:12px;border:1px solid #dce3ef;border-radius:9px;background:white;font-size:14px}
+input{flex:1;min-width:220px}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:20px}
+.card,.panel{background:white;border:1px solid #e7ebf3;border-radius:14px;padding:20px;box-shadow:0 4px 15px #142b5508}
+.card span{font-size:13px;color:#718096}
+.card h2{font-size:27px;margin:8px 0 0;color:#244da9}
+.layout{display:grid;grid-template-columns:1.6fr 1fr;gap:18px}
+.panel h3{margin:0 0 6px}
+.muted{font-size:13px;color:#7b8799;margin-bottom:16px}
+.chartbox{height:390px}
+.tablepanel{margin-top:18px;overflow:hidden}
+.tablewrap{overflow:auto;max-height:450px}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{padding:12px 14px;border-bottom:1px solid #edf0f5;text-align:right;white-space:nowrap}
+th{background:#f7f9fd;color:#52627a;position:sticky;top:0}
+th:first-child,td:first-child{text-align:left}
+tr:hover{background:#f6f9ff}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.stat{background:#f5f8fd;border-radius:10px;padding:14px}
+.stat span{font-size:12px;color:#718096;display:block}
+.stat strong{font-size:19px}
+#status{font-size:13px;color:#64748b;margin-bottom:12px}
+footer{text-align:center;color:#8290a4;font-size:12px;padding:25px}
+@media(max-width:850px){.cards{grid-template-columns:repeat(2,1fr)}.layout{grid-template-columns:1fr}}
+@media(max-width:480px){.cards{grid-template-columns:1fr 1fr}.card{padding:13px}.card h2{font-size:21px}}
+</style>
+</head>
+<body>
+
+<header>
+<small>India · Education Data · 2015–16</small>
+<h1>Elementary Education Analytics</h1>
+<p>Explore state-wise education indicators through interactive data visualisation.</p>
+</header>
+
+<main>
+<div id="status">Loading education data...</div>
+
+<div class="toolbar">
+<input id="search" placeholder="Search state or union territory...">
+<select id="stateFilter"><option value="">All states and UTs</option></select>
+</div>
+
+<section class="cards">
+<div class="card"><span>States / UTs</span><h2 id="states">—</h2></div>
+<div class="card"><span>Total Districts</span><h2 id="districts">—</h2></div>
+<div class="card"><span>Total Schools</span><h2 id="schools">—</h2></div>
+<div class="card"><span>Total Enrolment</span><h2 id="enrolment">—</h2></div>
+</section>
+
+<div class="layout">
+<section class="panel">
+<h3>Schools by State</h3>
+<div class="muted">Compare elementary schools across states and UTs.</div>
+<div class="chartbox"><canvas id="schoolChart"></canvas></div>
+</section>
+
+<section class="panel">
+<h3>Location Overview</h3>
+<div class="muted" id="selectedTitle">All states and union territories</div>
+<div class="stats">
+<div class="stat"><span>Blocks</span><strong id="blocks">—</strong></div>
+<div class="stat"><span>Villages</span><strong id="villages">—</strong></div>
+<div class="stat"><span>Clusters</span><strong id="clusters">—</strong></div>
+<div class="stat"><span>Teachers</span><strong id="teachers">—</strong></div>
+</div>
+</section>
+</div>
+
+<section class="panel tablepanel">
+<h3>State-wise Education Data</h3>
+<div class="muted">Search or select a location to filter the results.</div>
+<div class="tablewrap">
+<table>
+<thead><tr>
+<th>State / UT</th><th>Districts</th><th>Blocks</th>
+<th>Villages</th><th>Schools</th><th>Enrolment</th><th>Teachers</th>
+</tr></thead>
+<tbody id="dataRows"></tbody>
+</table>
+</div>
+</section>
+</main>
+
+<footer>Education Analytics Dashboard · Source: 2015–16 Statewise Elementary dataset</footer>
+
+<script>
+const CSV_URL =
+"https://raw.githubusercontent.com/Himdevi17/education-analytics-dashboard/main/2015_16_Statewise_Elementary.csv";
+
+let allData = [];
+let chart = null;
+
+const aliases = {
+ state:["STATNAME","STATE_NAME","STATE","STATENAME"],
+ districts:["DISTRICTS","TOTAL_DISTRICTS"],
+ blocks:["BLOCKS","TOTAL_BLOCKS"],
+ villages:["VILLAGES","TOTAL_VILLAGES"],
+ clusters:["CLUSTERS","TOTAL_CLUSTERS"],
+ schools:["SCHTOT","SCHOOLS","TOTAL_SCHOOLS","TOT_SCHOOLS"],
+ enrolment:["ENRTOT","ENROLMENT","TOTAL_ENROLMENT","TOTAL_ENROLLMENT"],
+ teachers:["TCHTOT","TEACHERS","TOTAL_TEACHERS"]
+};
+
+function findColumn(row, choices) {
+ const keys = Object.keys(row);
+ for (const choice of choices) {
+   const found = keys.find(k => k.trim().toUpperCase() === choice);
+   if (found) return found;
+ }
+ return null;
+}
+
+function number(value) {
+ if (value === null || value === undefined) return 0;
+ return Number(String(value).replace(/,/g,"").trim()) || 0;
+}
+
+function format(value) {
+ return Number(value || 0).toLocaleString("en-IN");
+}
+
+function loadData() {
+ Papa.parse(CSV_URL + "?refresh=" + Date.now(), {
+   download:true,
+   header:true,
+   skipEmptyLines:true,
+   complete:function(result) {
+     allData = result.data.filter(r => Object.values(r).some(v => String(v).trim() !== ""));
+     if (!allData.length) {
+       document.getElementById("status").textContent = "No data rows found in the CSV.";
+       return;
+     }
+     render();
+     document.getElementById("status").textContent =
+       "Data loaded successfully · " + allData.length + " records";
+   },
+   error:function() {
+     document.getElementById("status").textContent =
+       "Unable to load data. Check that the CSV is uploaded and publicly accessible.";
+   }
+ });
+}
+
+function render() {
+ const sample = allData[0];
+ const columns = {};
+ for (const key in aliases) columns[key] = findColumn(sample, aliases[key]);
+
+ if (!columns.state) {
+   document.getElementById("status").textContent =
+     "Could not identify the state-name column. Please check the CSV headers.";
+   return;
+ }
+
+ const query = document.getElementById("search").value.toLowerCase();
+ const selected = document.getElementById("stateFilter").value;
+
+ const rows = allData.filter(r =>
+   String(r[columns.state] || "").toLowerCase().includes(query) &&
+   (!selected || r[columns.state] === selected)
+ );
+
+ const total = key => columns[key] ?
+   rows.reduce((sum,r)=>sum+number(r[columns[key]]),0) : 0;
+
+ const put = (id,value) => document.getElementById(id).textContent = value;
+
+ put("states",format(rows.length));
+ put("districts",format(total("districts")));
+ put("schools",format(total("schools")));
+ put("enrolment",format(total("enrolment")));
+ put("blocks",format(total("blocks")));
+ put("villages",format(total("villages")));
+ put("clusters",format(total("clusters")));
+ put("teachers",format(total("teachers")));
+
+ put("selectedTitle",selected || "All states and union territories");
+
+ const filter = document.getElementById("stateFilter");
+ if (!filter.dataset.ready) {
+   [...new Set(allData.map(r=>r[columns.state]).filter(Boolean))]
+     .sort().forEach(name=>{
+       const option=document.createElement("option");
+       option.value=name; option.textContent=name;
+       filter.appendChild(option);
+     });
+   filter.dataset.ready="yes";
+ }
+
+ const sorted=[...rows].sort((a,b)=>
+   number(b[columns.schools])-number(a[columns.schools])
+ );
+
+ if(chart) chart.destroy();
+
+ if(columns.schools) {
+   chart=new Chart(document.getElementById("schoolChart"),{
+     type:"bar",
+     data:{
+       labels:sorted.map(r=>r[columns.state]),
+       datasets:[{
+         label:"Schools",
+         data:sorted.map(r=>number(r[columns.schools])),
+         backgroundColor:"#315dc5",
+         borderRadius:5
+       }]
+     },
+     options:{
+       indexAxis:"y",
+       maintainAspectRatio:false,
+       responsive:true,
+       plugins:{legend:{display:false}},
+       scales:{x:{beginAtZero:true},y:{grid:{display:false}}}
+     }
+   });
+ }
+
+ const fields=["state","districts","blocks","villages","schools","enrolment","teachers"];
+ document.getElementById("dataRows").innerHTML=rows.map(r=>
+   "<tr>"+fields.map(key=>{
+     const value=columns[key] ? r[columns[key]] : "—";
+     return "<td>"+(key==="state" ? String(value ?? "") : format(number(value)))+"</td>";
+   }).join("")+"</tr>"
+ ).join("");
+}
+
+document.getElementById("search").addEventListener("input",render);
+document.getElementById("stateFilter").addEventListener("change",render);
+
+loadData();
+</script>
+</body>
+</html>
+
